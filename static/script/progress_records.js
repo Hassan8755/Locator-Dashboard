@@ -13,7 +13,10 @@
 // District select:  all records of the District
 // Tehsil select:    all records of the Tehsil
 // Category select:  records of the selected Category
-//                   (Executing Agency / Assisting Agency)
+//
+// NEW:
+// - Search bar (site name, plant type, lat, lng, status, remarks ...)
+// - Edit / Delete buttons on every record (right side)
 // =========================================================
 
 (function () {
@@ -27,7 +30,6 @@
 
     const PAGE_SIZE = 20;
 
-    // CHANGED: prxPackage/package_name ki jaga prxCategory/category
     const FIELDS = [
         { id: 'prxDivision', key: 'division' },
         { id: 'prxDistrict', key: 'district' },
@@ -41,6 +43,9 @@
         hold:       '#d9822b',
         notstarted: '#8797a3'
     };
+
+    // Table ke total columns (Actions ke saath)
+    const TABLE_COLUMNS = 14;
 
 
     // =====================================================
@@ -59,13 +64,17 @@
         category: ''
     };
 
+    // NEW: search text (normalized)
+    let searchText = '';
+    let searchTimer = null;
+
     let loadFailed = false;
 
     let prxMap = null;
     let markerLayer = null;
     let markerById = {};
 
-// Boundary layers
+    // Boundary layers
     let divisionBoundaryLayer = null;
     let districtBoundaryLayer = null;
     let tehsilBoundaryLayer = null;
@@ -146,6 +155,19 @@
             return 'uf';
         }
 
+        // NEW: Source / OHR / Markaz-e-Aab
+        if (s.includes('source')) {
+            return 'source';
+        }
+
+        if (/\bohr\b/.test(s)) {
+            return 'ohr';
+        }
+
+        if (s.includes('markaz')) {
+            return 'markaz';
+        }
+
         return '';
     }
 
@@ -179,6 +201,12 @@
 
         if (body) {
             body.style.display = 'none';
+        }
+
+        const pager = $('prxPager');
+
+        if (pager) {
+            pager.innerHTML = '';
         }
     }
 
@@ -247,7 +275,19 @@
 
         page = 1;
 
-        filtered = [];
+        // Page khulte hi SAARE records
+        filtered = allRows.slice();
+
+        // Search reset
+        searchText = '';
+
+        const searchEl = $('prxSearch');
+
+        if (searchEl) {
+            searchEl.value = '';
+        }
+
+        updateSearchInfo();
 
         // Dropdown reset
         resetDropdowns();
@@ -258,13 +298,11 @@
         // RO / MF / UF also counted from ALL records
         renderPlantStats(allRows);
 
-        // Table headings show, record rows hide
-        renderTableHeadings();
+        // Table aur map: page khulte hi saare records
+        showRecordRows();
+        showRecordBody();
 
-        hideRecordRows();
-
-        // Map will remain empty on the initial page load
-        filtered = [];
+        renderTable();
 
         renderMap();
     }
@@ -316,7 +354,7 @@
 
 
     // =====================================================
-    // FILTER MATCH
+    // FILTER MATCH (dropdowns)
     // =====================================================
 
     function matches(row, skipKey = null) {
@@ -333,6 +371,52 @@
 
             return norm(row[f.key]) === sel[f.key];
         });
+    }
+
+
+    // =====================================================
+    // NEW: SEARCH MATCH
+    //
+    // Site name, plant type, lat, lng, status, remarks,
+    // division, district, tehsil, category - kisi mein bhi.
+    // "ro lahore" likhein to dono words match hone chahiye.
+    // =====================================================
+
+    function rowMatchesSearch(row) {
+
+        const haystack = norm([
+            row.site_code,
+            row.site_name,
+            row.division,
+            row.district,
+            row.tehsil,
+            row.category,
+            row.plant_type,
+            row.status,
+            row.lat,
+            row.lng,
+            row.remarks
+        ].join(' '));
+
+        return searchText
+            .split(' ')
+            .every(word => haystack.includes(word));
+    }
+
+
+    function updateSearchInfo() {
+
+        const info = $('prxSearchInfo');
+
+        if (!info) {
+            return;
+        }
+
+        if (searchText) {
+            info.textContent = filtered.length + ' record(s) found';
+        } else {
+            info.textContent = '';
+        }
     }
 
 
@@ -476,7 +560,7 @@
 
 
         // -------------------------------------------------
-        // CATEGORY   (CHANGED: pehle Package tha)
+        // CATEGORY
         // -------------------------------------------------
 
         if (categoryEl) {
@@ -525,35 +609,22 @@
 
 
     // =====================================================
-    // APPLY FILTERS
+    // APPLY FILTERS (dropdowns + search)
     // =====================================================
 
     function applyFilters() {
 
-        filtered = allRows.filter(row =>
-            matches(row, null)
-        );
+        filtered = allRows
+            .filter(row => matches(row, null))
+            .filter(row => !searchText || rowMatchesSearch(row));
 
         page = 1;
 
-
-        // NOTHING SELECTED
-        if (!sel.division) {
-
-            renderStats(allRows);
-            renderPlantStats(allRows);
-
-            renderTableHeadings();
-
-            hideRecordRows();
-
-            renderMap();
-
-            return;
-        }
+        updateSearchInfo();
 
 
-        // DIVISION / DISTRICT / TEHSIL / CATEGORY SELECTED
+        // Kuch select/search na ho to filtered = saare records,
+        // warna dropdown + search ke mutabiq filter
         renderStats(filtered);
         renderPlantStats(filtered);
 
@@ -592,7 +663,6 @@
 
         setText('prxCntTehsil', distinctCount('tehsil', rows));
 
-        // CHANGED: package_name ki jaga category
         setText('prxCntCategory', distinctCount('category', rows));
 
         setText('prxCntRecords', rows.length);
@@ -612,7 +682,10 @@
         const count = {
             ro: 0,
             mf: 0,
-            uf: 0
+            uf: 0,
+            source: 0,
+            ohr: 0,
+            markaz: 0
         };
 
         rows.forEach(row => {
@@ -629,6 +702,12 @@
         setText('prxPlantMF', count.mf);
 
         setText('prxPlantUF', count.uf);
+
+        setText('prxPlantSource', count.source);
+
+        setText('prxPlantOHR', count.ohr);
+
+        setText('prxPlantMarkaz', count.markaz);
     }
 
 
@@ -644,21 +723,22 @@
             return;
         }
 
-        // CHANGED: Package ki jaga Category
         head.innerHTML =
             '<tr>' +
                 '<th>#</th>' +
+                '<th>Site Code</th>' +
+                '<th>Site Name</th>' +
                 '<th>Division</th>' +
                 '<th>District</th>' +
                 '<th>Tehsil</th>' +
                 '<th>Category</th>' +
-                '<th>Site Name</th>' +
                 '<th>Plant Type</th>' +
                 '<th>Status</th>' +
                 '<th>Latitude</th>' +
                 '<th>Longitude</th>' +
                 '<th>Remarks</th>' +
                 '<th>Images</th>' +
+                '<th>Actions</th>' +
             '</tr>';
     }
 
@@ -738,7 +818,7 @@
 
             body.innerHTML =
                 '<tr>' +
-                    '<td colspan="12" class="prx-empty">' +
+                    '<td colspan="' + TABLE_COLUMNS + '" class="prx-empty">' +
                         (
                             loadFailed
                                 ? 'Data could not be loaded. Please check the server.'
@@ -777,16 +857,17 @@
 
                         '<td>' + (start + i + 1) + '</td>' +
 
+                        '<td>' + esc(x.site_code || '') + '</td>' +
+
+                        '<td><b>' + esc(x.site_name) + '</b></td>' +
+
                         '<td>' + esc(x.division) + '</td>' +
 
                         '<td>' + esc(x.district) + '</td>' +
 
                         '<td>' + esc(x.tehsil) + '</td>' +
 
-                        // CHANGED: package_name ki jaga category
                         '<td>' + esc(x.category || '') + '</td>' +
-
-                        '<td><b>' + esc(x.site_name) + '</b></td>' +
 
                         '<td>' + esc(x.plant_type || '') + '</td>' +
 
@@ -804,6 +885,34 @@
 
                         '<td class="prx-images-cell">' +
                             renderImages(x.images) +
+                        '</td>' +
+
+                        // NEW: EDIT / DELETE (right side)
+                        '<td class="prx-actions-cell">' +
+
+                            '<button type="button" ' +
+                                'class="prx-act-btn prx-act-edit" ' +
+                                'data-action="edit" ' +
+                                'data-id="' + Number(x.id) + '">' +
+                                '✏️ Edit' +
+                            '</button>' +
+
+                            '<button type="button" ' +
+                                'class="prx-act-btn prx-act-images" ' +
+                                'data-action="images" ' +
+                                'data-id="' + Number(x.id) + '"' +
+                                (hasImages(x) ? '' : ' disabled title="No images"') +
+                                '>' +
+                                '📥 Download Images' +
+                            '</button>' +
+
+                            '<button type="button" ' +
+                                'class="prx-act-btn prx-act-delete" ' +
+                                'data-action="delete" ' +
+                                'data-id="' + Number(x.id) + '">' +
+                                '🗑️ Delete' +
+                            '</button>' +
+
                         '</td>' +
 
                     '</tr>'
@@ -861,277 +970,279 @@
     // =====================================================
     // MAP INIT
     // =====================================================
-function initMap() {
+    function initMap() {
 
-    const el = $('prxMap');
+        const el = $('prxMap');
 
-    if (!el || !window.L) {
-        console.error('Progress map: element or Leaflet not found.');
-        return;
+        if (!el || !window.L) {
+            console.error('Progress map: element or Leaflet not found.');
+            return;
+        }
+
+        prxMap = L.map(el).setView([31.5204, 74.3587], 7);
+
+        const osm = L.tileLayer(
+            'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            {
+                attribution: '© OpenStreetMap contributors'
+            }
+        ).addTo(prxMap);
+
+        // GPS / Progress points
+        markerLayer = L.layerGroup().addTo(prxMap);
+
+        // Administrative boundaries
+        divisionBoundaryLayer = L.layerGroup().addTo(prxMap);
+        districtBoundaryLayer = L.layerGroup().addTo(prxMap);
+        tehsilBoundaryLayer = L.layerGroup().addTo(prxMap);
+
+        // Map layer control
+        L.control.layers(
+            {
+                'OpenStreetMap': osm
+            },
+            {
+                'Division Boundary': divisionBoundaryLayer,
+                'District Boundary': districtBoundaryLayer,
+                'Tehsil Boundary': tehsilBoundaryLayer,
+                'GPS / Progress Points': markerLayer
+            },
+            {
+                collapsed: true
+            }
+        ).addTo(prxMap);
+
+        L.control.scale({
+            imperial: false,
+            position: 'bottomleft'
+        }).addTo(prxMap);
+
+        setTimeout(() => {
+            prxMap.invalidateSize();
+        }, 300);
     }
 
-    prxMap = L.map(el).setView([31.5204, 74.3587], 7);
 
-    const osm = L.tileLayer(
-        'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-        {
-            attribution: '© OpenStreetMap contributors'
+    // =====================================================
+    // ADMINISTRATIVE BOUNDARIES
+    // =====================================================
+
+    function clearBoundaryLayer(layer) {
+
+        if (layer) {
+            layer.clearLayers();
         }
-    ).addTo(prxMap);
-
-    // GPS / Progress points
-    markerLayer = L.layerGroup().addTo(prxMap);
-
-    // Administrative boundaries
-    divisionBoundaryLayer = L.layerGroup().addTo(prxMap);
-    districtBoundaryLayer = L.layerGroup().addTo(prxMap);
-    tehsilBoundaryLayer = L.layerGroup().addTo(prxMap);
-
-    // Map layer control
-    L.control.layers(
-        {
-            'OpenStreetMap': osm
-        },
-        {
-            'Division Boundary': divisionBoundaryLayer,
-            'District Boundary': districtBoundaryLayer,
-            'Tehsil Boundary': tehsilBoundaryLayer,
-            'GPS / Progress Points': markerLayer
-        },
-        {
-            collapsed: true
-        }
-    ).addTo(prxMap);
-
-    L.control.scale({
-        imperial: false,
-        position: 'bottomleft'
-    }).addTo(prxMap);
-
-    setTimeout(() => {
-        prxMap.invalidateSize();
-    }, 300);
-}
-
-// =====================================================
-// ADMINISTRATIVE BOUNDARIES
-// =====================================================
-
-function clearBoundaryLayer(layer) {
-
-    if (layer) {
-        layer.clearLayers();
     }
-}
 
 
-// Boundary styles
-function boundaryStyle(type) {
+    // Boundary styles
+    function boundaryStyle(type) {
 
-    const styles = {
+        const styles = {
 
-        division: {
-            color: '#0b3d62',
-            weight: 3,
-            dashArray: '8,5',
-            fillOpacity: 0,
-            opacity: 0.95
-        },
+            division: {
+                color: '#0b3d62',
+                weight: 3,
+                dashArray: '8,5',
+                fillOpacity: 0,
+                opacity: 0.95
+            },
 
-        district: {
-            color: '#d9822b',
-            weight: 2.5,
-            dashArray: '4,4',
-            fillOpacity: 0.04,
-            opacity: 0.95
-        },
+            district: {
+                color: '#d9822b',
+                weight: 2.5,
+                dashArray: '4,4',
+                fillOpacity: 0.04,
+                opacity: 0.95
+            },
 
-        tehsil: {
-            color: '#1e9e5a',
-            weight: 2.5,
-            fillOpacity: 0.14,
-            opacity: 0.95
-        }
-    };
+            tehsil: {
+                color: '#1e9e5a',
+                weight: 2.5,
+                fillOpacity: 0.14,
+                opacity: 0.95
+            }
+        };
 
-    return styles[type];
-}
-
-
-// Boundary popup
-function boundaryPopup(item) {
-
-    return (
-        '<b>' + esc((item.type || '').toUpperCase()) +
-        ' BOUNDARY</b><br>' +
-
-        '<b>Name:</b> ' + esc(item.name) +
-
-        (item.division
-            ? '<br><b>Division:</b> ' + esc(item.division)
-            : '') +
-
-        (item.district
-            ? '<br><b>District:</b> ' + esc(item.district)
-            : '') +
-
-        (item.tehsil
-            ? '<br><b>Tehsil:</b> ' + esc(item.tehsil)
-            : '')
-    );
-}
+        return styles[type];
+    }
 
 
-// Load boundary from Flask API
-async function loadBoundaryLayer(layerGroup, type, params) {
+    // Boundary popup
+    function boundaryPopup(item) {
 
-    clearBoundaryLayer(layerGroup);
+        return (
+            '<b>' + esc((item.type || '').toUpperCase()) +
+            ' BOUNDARY</b><br>' +
 
-    if (!layerGroup) return;
+            '<b>Name:</b> ' + esc(item.name) +
 
-    try {
+            (item.division
+                ? '<br><b>Division:</b> ' + esc(item.division)
+                : '') +
 
-        const qs = new URLSearchParams(params);
+            (item.district
+                ? '<br><b>District:</b> ' + esc(item.district)
+                : '') +
 
-        qs.set('type', type);
-
-        const response = await fetch(
-            '/map_boundaries?' + qs.toString()
+            (item.tehsil
+                ? '<br><b>Tehsil:</b> ' + esc(item.tehsil)
+                : '')
         );
+    }
 
-        if (!response.ok) {
-            throw new Error('Boundary API failed: ' + response.status);
-        }
 
-        const data = await response.json();
+    // Load boundary from Flask API
+    async function loadBoundaryLayer(layerGroup, type, params) {
 
-        if (!Array.isArray(data)) return;
+        clearBoundaryLayer(layerGroup);
 
-        data.forEach(item => {
+        if (!layerGroup) return;
 
-            if (!item.geometry) return;
+        try {
 
-            const geoLayer = L.geoJSON(
-                {
-                    type: 'Feature',
-                    geometry: item.geometry,
-                    properties: {}
-                },
-                {
-                    style: boundaryStyle(type)
-                }
+            const qs = new URLSearchParams(params);
+
+            qs.set('type', type);
+
+            const response = await fetch(
+                '/map_boundaries?' + qs.toString()
             );
 
-            geoLayer.bindPopup(boundaryPopup(item));
+            if (!response.ok) {
+                throw new Error('Boundary API failed: ' + response.status);
+            }
 
-            geoLayer.addTo(layerGroup);
-        });
+            const data = await response.json();
 
-    } catch (error) {
+            if (!Array.isArray(data)) return;
 
-        console.error(type + ' boundary error:', error);
-    }
-}
+            data.forEach(item => {
 
+                if (!item.geometry) return;
 
-// Fit map to BOTH boundaries and GPS points
-function fitMapToAllLayers() {
+                const geoLayer = L.geoJSON(
+                    {
+                        type: 'Feature',
+                        geometry: item.geometry,
+                        properties: {}
+                    },
+                    {
+                        style: boundaryStyle(type)
+                    }
+                );
 
-    if (!prxMap) return;
+                geoLayer.bindPopup(boundaryPopup(item));
 
-    const groups = [
-        markerLayer,
-        divisionBoundaryLayer,
-        districtBoundaryLayer,
-        tehsilBoundaryLayer
-    ];
+                geoLayer.addTo(layerGroup);
+            });
 
-    const combined = L.featureGroup();
+        } catch (error) {
 
-    groups.forEach(group => {
-
-        if (!group || !group.getLayers().length) return;
-
-        group.getLayers().forEach(layer => {
-            combined.addLayer(layer);
-        });
-    });
-
-    const bounds = combined.getBounds();
-
-    if (bounds.isValid()) {
-
-        prxMap.fitBounds(bounds, {
-            padding: [35, 35],
-            maxZoom: 14
-        });
-    }
-}
-
-
-// Load boundaries according to selected filters
-async function loadSelectedBoundaries() {
-
-    if (!prxMap) return;
-
-    const requestId = ++boundaryRequestId;
-
-    const division = $('prxDivision').value;
-    const district = $('prxDistrict').value;
-    const tehsil = $('prxTehsil').value;
-
-    // Clear previous boundaries
-    clearBoundaryLayer(divisionBoundaryLayer);
-    clearBoundaryLayer(districtBoundaryLayer);
-    clearBoundaryLayer(tehsilBoundaryLayer);
-
-    if (!division) return;
-
-    // Division boundary
-    await loadBoundaryLayer(
-        divisionBoundaryLayer,
-        'division',
-        {
-            division: division
+            console.error(type + ' boundary error:', error);
         }
-    );
+    }
 
-    if (requestId !== boundaryRequestId) return;
 
-    // District boundary
-    if (district) {
+    // Fit map to BOTH boundaries and GPS points
+    function fitMapToAllLayers() {
 
-        await loadBoundaryLayer(
+        if (!prxMap) return;
+
+        const groups = [
+            markerLayer,
+            divisionBoundaryLayer,
             districtBoundaryLayer,
-            'district',
-            {
-                division: division,
-                district: district
-            }
-        );
+            tehsilBoundaryLayer
+        ];
+
+        const combined = L.featureGroup();
+
+        groups.forEach(group => {
+
+            if (!group || !group.getLayers().length) return;
+
+            group.getLayers().forEach(layer => {
+                combined.addLayer(layer);
+            });
+        });
+
+        const bounds = combined.getBounds();
+
+        if (bounds.isValid()) {
+
+            prxMap.fitBounds(bounds, {
+                padding: [35, 35],
+                maxZoom: 14
+            });
+        }
     }
 
-    if (requestId !== boundaryRequestId) return;
 
-    // Tehsil boundary
-    if (district && tehsil) {
+    // Load boundaries according to selected filters
+    async function loadSelectedBoundaries() {
 
+        if (!prxMap) return;
+
+        const requestId = ++boundaryRequestId;
+
+        const division = $('prxDivision').value;
+        const district = $('prxDistrict').value;
+        const tehsil = $('prxTehsil').value;
+
+        // Clear previous boundaries
+        clearBoundaryLayer(divisionBoundaryLayer);
+        clearBoundaryLayer(districtBoundaryLayer);
+        clearBoundaryLayer(tehsilBoundaryLayer);
+
+        if (!division) return;
+
+        // Division boundary
         await loadBoundaryLayer(
-            tehsilBoundaryLayer,
-            'tehsil',
+            divisionBoundaryLayer,
+            'division',
             {
-                division: division,
-                district: district,
-                tehsil: tehsil
+                division: division
             }
         );
+
+        if (requestId !== boundaryRequestId) return;
+
+        // District boundary
+        if (district) {
+
+            await loadBoundaryLayer(
+                districtBoundaryLayer,
+                'district',
+                {
+                    division: division,
+                    district: district
+                }
+            );
+        }
+
+        if (requestId !== boundaryRequestId) return;
+
+        // Tehsil boundary
+        if (district && tehsil) {
+
+            await loadBoundaryLayer(
+                tehsilBoundaryLayer,
+                'tehsil',
+                {
+                    division: division,
+                    district: district,
+                    tehsil: tehsil
+                }
+            );
+        }
+
+        if (requestId !== boundaryRequestId) return;
+
+        // Show boundaries AND all filtered GPS points
+        fitMapToAllLayers();
     }
 
-    if (requestId !== boundaryRequestId) return;
-
-    // Show boundaries AND all filtered GPS points
-    fitMapToAllLayers();
-}
 
     // =====================================================
     // MAP POPUP
@@ -1143,7 +1254,13 @@ async function loadSelectedBoundaries() {
 
             '<div style="min-width:190px">' +
 
-                '<b>' + esc(x.site_name) + '</b><br>' +
+                '<b>' + esc(x.site_name) + '</b>' +
+
+                (x.site_code
+                    ? ' <small>(' + esc(x.site_code) + ')</small>'
+                    : '') +
+
+                '<br>' +
 
                 esc(x.division) + ' / ' +
                 esc(x.district) + ' / ' +
@@ -1151,7 +1268,6 @@ async function loadSelectedBoundaries() {
 
                 '<br>' +
 
-                // CHANGED: Package ki jaga Category
                 '<b>Category:</b> ' + esc(x.category || 'N/A') +
 
                 '<br>' +
@@ -1270,6 +1386,322 @@ async function loadSelectedBoundaries() {
 
 
     // =====================================================
+    // NEW: EDIT / DELETE
+    // =====================================================
+
+    // Edit / delete ke baad dropdowns aur list dobara theek karein
+    function refreshAfterChange() {
+
+        // Pehle options dobara banayein (jo value ab nahi rahi wo reset)
+        buildOptions();
+
+        // Dropdown ki asli value se sel update
+        sel.division = $('prxDivision') ? $('prxDivision').value : '';
+        sel.district = $('prxDistrict') ? $('prxDistrict').value : '';
+        sel.tehsil   = $('prxTehsil')   ? $('prxTehsil').value   : '';
+        sel.category = $('prxCategory') ? $('prxCategory').value : '';
+
+        buildOptions();
+
+        const keepPage = page;
+
+        applyFilters();
+
+        // Isi page par rahein (agar page maujood ho)
+        if (filtered.length) {
+
+            const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
+
+            page = Math.min(keepPage, totalPages);
+
+            renderTable();
+        }
+    }
+
+
+    function openEditModal(id) {
+
+        const r = allRows.find(x => Number(x.id) === id);
+
+        if (!r) {
+            return;
+        }
+
+        // Category select mein purani/ghair-maroof value ho to option add karein
+        const catEl = $('prxEditCategory');
+
+        const catValue = String(r.category || '').trim();
+
+        if (catValue &&
+            ![...catEl.options].some(o => o.value === catValue)) {
+
+            catEl.appendChild(new Option(catValue, catValue));
+        }
+
+        // Status select mein bhi
+        const statusEl = $('prxEditStatus');
+
+        const statusValue = String(r.status || '').trim() || 'In Progress';
+
+        if (![...statusEl.options].some(o => o.value === statusValue)) {
+
+            statusEl.appendChild(new Option(statusValue, statusValue));
+        }
+
+        $('prxEditId').value       = id;
+        catEl.value                = catValue || 'Under Execution';
+        $('prxEditSiteCode').value = r.site_code || '';
+        $('prxEditSite').value     = r.site_name || '';
+        $('prxEditPlant').value    = r.plant_type || '';
+        statusEl.value             = statusValue;
+        $('prxEditLat').value      = r.lat ?? '';
+        $('prxEditLng').value      = r.lng ?? '';
+        $('prxEditRemarks').value  = r.remarks || '';
+        $('prxEditError').textContent = '';
+
+        $('prxEditModal').style.display = 'flex';
+
+        $('prxEditSite').focus();
+    }
+
+
+    function closeEditModal() {
+
+        const modal = $('prxEditModal');
+
+        if (modal) {
+            modal.style.display = 'none';
+        }
+    }
+
+
+    async function saveEdit(e) {
+
+        e.preventDefault();
+
+        const errEl   = $('prxEditError');
+        const saveBtn = $('prxEditSave');
+
+        const id  = Number($('prxEditId').value);
+        const lat = parseFloat($('prxEditLat').value);
+        const lng = parseFloat($('prxEditLng').value);
+
+        if (!$('prxEditSiteCode').value.trim()) {
+            errEl.textContent = 'Site Code is required.';
+            return;
+        }
+
+        if (!$('prxEditSite').value.trim()) {
+            errEl.textContent = 'Site Name is required.';
+            return;
+        }
+
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+            errEl.textContent = 'Latitude is invalid (must be between -90 and 90).';
+            return;
+        }
+
+        if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+            errEl.textContent = 'Longitude is invalid (must be between -180 and 180).';
+            return;
+        }
+
+        const payload = {
+            category:   $('prxEditCategory').value,
+            site_code:  $('prxEditSiteCode').value.trim(),
+            site_name:  $('prxEditSite').value.trim(),
+            plant_type: $('prxEditPlant').value.trim(),
+            status:     $('prxEditStatus').value,
+            lat:        lat,
+            lng:        lng,
+            remarks:    $('prxEditRemarks').value.trim()
+        };
+
+        errEl.textContent = '';
+
+        if (saveBtn) {
+            saveBtn.disabled = true;
+        }
+
+        try {
+
+            const res = await fetch('/api/progress/' + id, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!res.ok) {
+
+                let msg = 'Could not save (' + res.status + ').';
+
+                try {
+                    const data = await res.json();
+                    if (data && data.error) {
+                        msg = data.error;
+                    }
+                } catch (ignore) {}
+
+                throw new Error(msg);
+            }
+
+            // Local data update
+            const row = allRows.find(x => Number(x.id) === id);
+
+            if (row) {
+                Object.assign(row, payload);
+            }
+
+            closeEditModal();
+
+            refreshAfterChange();
+
+        } catch (err) {
+
+            console.error('Edit error:', err);
+
+            errEl.textContent = err.message || 'Could not save. Please check the server.';
+
+        } finally {
+
+            if (saveBtn) {
+                saveBtn.disabled = false;
+            }
+        }
+    }
+
+
+    async function deleteRecord(id) {
+
+        const r = allRows.find(x => Number(x.id) === id);
+
+        if (!r) {
+            return;
+        }
+
+        const ok = confirm(
+            'Are you sure you want to delete "' + (r.site_name || 'this record') +
+            '"?\n\n' +
+            'Its photos will also be deleted. This cannot be undone.'
+        );
+
+        if (!ok) {
+            return;
+        }
+
+        try {
+
+            const res = await fetch('/api/progress/' + id, {
+                method: 'DELETE'
+            });
+
+            if (!res.ok) {
+                throw new Error('Delete failed: ' + res.status);
+            }
+
+            allRows = allRows.filter(x => Number(x.id) !== id);
+
+            refreshAfterChange();
+
+        } catch (err) {
+
+            console.error('Delete error:', err);
+
+            alert('❌ The record could not be deleted. Please check the server.');
+        }
+    }
+
+
+    // =====================================================
+    // DOWNLOAD IMAGES (ZIP)
+    // Folder structure inside the ZIP:  District / Site Name / photo.jpg
+    // =====================================================
+
+    function hasImages(row) {
+
+        return Array.isArray(row.images) && row.images.length > 0;
+    }
+
+
+    async function downloadImages(ids, btn) {
+
+        if (!ids || !ids.length) {
+
+            alert('There are no images to download.');
+
+            return;
+        }
+
+        const oldText = btn ? btn.textContent : '';
+
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Preparing...';
+        }
+
+        try {
+
+            const res = await fetch('/api/progress/images-zip', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: ids })
+            });
+
+            if (!res.ok) {
+
+                let msg = 'Images could not be downloaded (' + res.status + ').';
+
+                try {
+                    const data = await res.json();
+                    if (data && data.error) {
+                        msg = data.error;
+                    }
+                } catch (ignore) {}
+
+                throw new Error(msg);
+            }
+
+            // File name from the server
+            let fileName = 'SPASIS_Images.zip';
+
+            const cd = res.headers.get('Content-Disposition') || '';
+
+            const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+
+            if (m) {
+                fileName = decodeURIComponent(m[1]);
+            }
+
+            const blob = await res.blob();
+
+            const link = document.createElement('a');
+
+            link.href = URL.createObjectURL(blob);
+            link.download = fileName;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+
+        } catch (err) {
+
+            console.error('Images download error:', err);
+
+            alert('❌ ' + (err.message || 'Images could not be downloaded.'));
+
+        } finally {
+
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = oldText;
+            }
+        }
+    }
+
+
+    // =====================================================
     // DOWNLOAD LIST PDF
     // =====================================================
 
@@ -1319,21 +1751,21 @@ async function loadSelectedBoundaries() {
                 18
             );
 
-            // CHANGED: Package ki jaga Category
             const headers = [
                 '#',
+                'Site Code',
+                'Site Name',
                 'Division',
                 'District',
                 'Tehsil',
                 'Category',
-                'Site Name',
                 'Plant',
                 'Status',
                 'Latitude',
                 'Longitude'
             ];
 
-            const widths = [8, 26, 28, 28, 28, 45, 24, 24, 33, 33];
+            const widths = [8, 22, 35, 26, 28, 28, 28, 24, 24, 27, 27];
 
             const startX = 10;
 
@@ -1389,11 +1821,12 @@ async function loadSelectedBoundaries() {
 
                 const row = [
                     index + 1,
+                    item.site_code,
+                    item.site_name,
                     item.division,
                     item.district,
                     item.tehsil,
-                    item.category,      // CHANGED
-                    item.site_name,
+                    item.category,
                     item.plant_type,
                     item.status,
                     item.lat,
@@ -1575,13 +2008,13 @@ async function loadSelectedBoundaries() {
             return;
         }
 
-        // CHANGED: Package ki jaga Category
         const head = [
+            'Site Code',
+            'Site Name',
             'Division',
             'District',
             'Tehsil',
             'Category',
-            'Site Name',
             'Plant Type',
             'Status',
             'Latitude',
@@ -1603,11 +2036,12 @@ async function loadSelectedBoundaries() {
         filtered.forEach(x => {
 
             lines.push([
+                x.site_code,
+                x.site_name,
                 x.division,
                 x.district,
                 x.tehsil,
-                x.category,         // CHANGED
-                x.site_name,
+                x.category,
                 x.plant_type,
                 x.status,
                 x.lat,
@@ -1679,27 +2113,109 @@ async function loadSelectedBoundaries() {
                 buildOptions();
 
                 applyFilters();
+
                 // Load selected administrative boundaries
                 loadSelectedBoundaries();
             });
         });
 
 
-        // TABLE ROW CLICK: record ko map par focus karein
+        // NEW: SEARCH BAR
+        const search = $('prxSearch');
+
+        if (search) {
+
+            search.addEventListener('input', e => {
+
+                const value = e.target.value;
+
+                clearTimeout(searchTimer);
+
+                // Thora sa ruk kar search (har key par map na hile)
+                searchTimer = setTimeout(() => {
+
+                    searchText = norm(value);
+
+                    applyFilters();
+
+                }, 200);
+            });
+        }
+
+
+        // TABLE CLICK: Edit / Delete buttons, ya row par click = map focus
         const body = $('prxBody');
 
         if (body) {
 
             body.addEventListener('click', e => {
 
-                const recordRow = e.target.closest('tr[data-id]');
+                // NEW: Edit / Delete buttons
+                const btn = e.target.closest('button[data-action]');
 
-                if (recordRow) {
+                if (btn) {
 
-                    focusRecord(Number(recordRow.dataset.id));
+                    const id = Number(btn.dataset.id);
+
+                    if (btn.dataset.action === 'edit') {
+                        openEditModal(id);
+                    }
+
+                    if (btn.dataset.action === 'images') {
+                        downloadImages([id], btn);
+                    }
+
+                    if (btn.dataset.action === 'delete') {
+                        deleteRecord(id);
+                    }
+
+                    return;
+                }
+
+                // Image link par click ho to map focus na ho
+                if (e.target.closest('a')) {
+                    return;
+                }
+
+                // Row click par ab kuch nahi hota (map par jana band).
+                // Map detail ke liye map ke marker par click karein.
+            });
+        }
+
+
+        // NEW: EDIT POPUP
+        const editForm = $('prxEditForm');
+
+        if (editForm) {
+            editForm.addEventListener('submit', saveEdit);
+        }
+
+        const editCancel = $('prxEditCancel');
+
+        if (editCancel) {
+            editCancel.addEventListener('click', closeEditModal);
+        }
+
+        // Popup ke bahar (andheri jagah) click = band
+        const editModal = $('prxEditModal');
+
+        if (editModal) {
+
+            editModal.addEventListener('click', e => {
+
+                if (e.target === editModal) {
+                    closeEditModal();
                 }
             });
         }
+
+        // Esc dabane par popup band
+        document.addEventListener('keydown', e => {
+
+            if (e.key === 'Escape') {
+                closeEditModal();
+            }
+        });
 
 
         // PAGINATION
@@ -1736,6 +2252,28 @@ async function loadSelectedBoundaries() {
 
         if (pdf) {
             pdf.addEventListener('click', downloadListPDF);
+        }
+
+        // DOWNLOAD IMAGES OF ALL RECORDS IN THE CURRENT LIST
+        const imgBtn = $('prxBtnImages');
+
+        if (imgBtn) {
+
+            imgBtn.addEventListener('click', () => {
+
+                const ids = filtered
+                    .filter(hasImages)
+                    .map(x => Number(x.id));
+
+                if (!ids.length) {
+
+                    alert('There are no images in the current list.');
+
+                    return;
+                }
+
+                downloadImages(ids, imgBtn);
+            });
         }
 
         // PRINT MAP

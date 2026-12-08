@@ -1,4 +1,4 @@
-from flask import Flask, render_template, jsonify, request, session, redirect, url_for
+from flask import Flask, render_template, jsonify, request, session, redirect, url_for,  send_file
 from werkzeug.utils import secure_filename
 from functools import wraps
 from dotenv import load_dotenv
@@ -6,6 +6,7 @@ from pathlib import Path
 import mysql.connector
 import pandas as pd
 import os
+import io
 import zipfile
 import tempfile
 import shutil
@@ -3993,7 +3994,7 @@ def api_progress_add():
     # CHANGED: "package_name" ki jaga "category"
     for f in (
         "division", "district", "tehsil",
-        "category", "site_name"
+        "category", "site_code", "site_name"
     ):
         if not str(d.get(f, "")).strip():
             return jsonify({"error": f + " required"}), 400
@@ -4038,23 +4039,23 @@ def api_progress_add():
     cursor = db.cursor()
 
     try:
-        # CHANGED: INSERT mein package_name ki jaga category
         cursor.execute("""
             INSERT INTO progress_records (
                 division, district, tehsil, category,
-                site_name, plant_type, lat, lng, accuracy,
+                site_code, site_name, plant_type, lat, lng, accuracy,
                 status, start_date, end_date, remarks,
                 captured_at, images
             )
             VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s
             )
         """, (
             d["division"].strip(),
             d["district"].strip(),
             d["tehsil"].strip(),
-            d["category"].strip(),          # CHANGED
+            d["category"].strip(),
+            d["site_code"].strip()[:100],
             d["site_name"].strip(),
             (d.get("plant_type") or "").strip(),
             lat,
@@ -4083,6 +4084,73 @@ def api_progress_add():
         cursor.close()
         db.close()
 
+
+
+PROGRESS_STATUSES = ("Completed", "In Progress", "On Hold", "Not Started")
+PROGRESS_CATEGORIES = ("Under Execution", "Existing")
+
+
+@app.route("/api/progress/<int:rid>", methods=["PUT"])
+def api_progress_update(rid):
+    d = request.get_json(silent=True) or {}
+
+    site_code = str(d.get("site_code", "")).strip()[:100]      # NEW
+    site_name = str(d.get("site_name", "")).strip()
+    category = str(d.get("category", "")).strip()
+    status = str(d.get("status", "")).strip()
+
+    if not site_code:                                            # NEW
+        return jsonify({"error": "Site Code required"}), 400
+    if not site_name:
+        return jsonify({"error": "Site Name required"}), 400
+    if category not in PROGRESS_CATEGORIES:
+        return jsonify({"error": "Invalid category"}), 400
+    if status not in PROGRESS_STATUSES:
+        return jsonify({"error": "Invalid status"}), 400
+
+    try:
+        lat = float(d.get("lat"))
+        lng = float(d.get("lng"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid GPS coordinates"}), 400
+
+    if not (-90 <= lat <= 90) or not (-180 <= lng <= 180):
+        return jsonify({"error": "GPS coordinates out of range"}), 400
+
+    plant_type = str(d.get("plant_type") or "").strip()
+    remarks = str(d.get("remarks") or "").strip()
+
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        cursor.execute("SELECT id FROM progress_records WHERE id = %s", (rid,))
+        if not cursor.fetchone():
+            return jsonify({"error": "Record not found"}), 404
+
+        cursor.execute("""
+            UPDATE progress_records
+            SET category = %s,
+                site_code = %s,
+                site_name = %s,
+                plant_type = %s,
+                status = %s,
+                lat = %s,
+                lng = %s,
+                remarks = %s
+            WHERE id = %s
+        """, (category, site_code, site_name, plant_type, status, lat, lng, remarks, rid))
+        db.commit()
+        return jsonify({"ok": True})
+
+    except Exception:
+        db.rollback()
+        app.logger.exception("Progress record update failed")
+        return jsonify({"error": "Record update nahi ho saka."}), 500
+
+    finally:
+        cursor.close()
+        db.close()
+        
 @app.route("/api/progress/<int:rid>", methods=["DELETE"])
 def api_progress_delete(rid):
     db = get_db()
@@ -4093,6 +4161,105 @@ def api_progress_delete(rid):
         return jsonify({"ok": True})
     finally:
         cursor.close(); db.close()
+
+
+# ---------------------------------------------------------
+# Images ZIP download:  District / Site Name / photo.jpg
+# (paste after api_progress_delete in app.py)
+# ---------------------------------------------------------
+def _zip_part(text, fallback):
+    """Folder / file name safe for a ZIP (letters, digits, space, - and _ only)."""
+    name = re.sub(r"[^A-Za-z0-9 _-]+", "_", str(text or "")).strip(" _")
+    return name[:60] or fallback
+
+
+@app.route("/api/progress/images-zip", methods=["POST"])
+def api_progress_images_zip():
+    data = request.get_json(silent=True) or {}
+    ids = data.get("ids")
+
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"error": "No records selected."}), 400
+
+    try:
+        ids = [int(i) for i in ids][:3000]
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid record ids."}), 400
+
+    db = get_db()
+    cursor = db.cursor(dictionary=True)
+    try:
+        marks = ",".join(["%s"] * len(ids))
+        cursor.execute(
+            "SELECT id, district, site_name, images FROM progress_records "
+            "WHERE id IN (" + marks + ") ORDER BY district, site_name",
+            ids,
+        )
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        db.close()
+
+    root = os.path.realpath(PROGRESS_UPLOAD_ROOT)
+    buf = io.BytesIO()
+    used = set()
+    count = 0
+
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for r in rows:
+            try:
+                names = json.loads(r.get("images") or "[]")
+            except (ValueError, TypeError):
+                names = []
+            if not isinstance(names, list):
+                names = []
+
+            for url in image_names_to_urls(names, r.get("district")):
+                if not url.startswith(PROGRESS_IMAGE_URL):
+                    continue
+
+                rel = url[len(PROGRESS_IMAGE_URL):]
+                path = os.path.realpath(os.path.join(root, rel))
+
+                # Only files inside the progress_records folder
+                if not path.startswith(root + os.sep) or not os.path.isfile(path):
+                    continue
+
+                arc = "{}/{}/{}".format(
+                    _zip_part(r.get("district"), "District"),
+                    _zip_part(r.get("site_name"), "Site"),
+                    os.path.basename(path),
+                )
+
+                if arc in used:
+                    base, ext = os.path.splitext(arc)
+                    n = 2
+                    while "{}_{}{}".format(base, n, ext) in used:
+                        n += 1
+                    arc = "{}_{}{}".format(base, n, ext)
+
+                used.add(arc)
+                zf.write(path, arc)
+                count += 1
+
+    if not count:
+        return jsonify({"error": "No images found for the selected record(s)."}), 404
+
+    if len(rows) == 1:
+        zip_name = "{}_{}_Images.zip".format(
+            _zip_part(rows[0].get("district"), "District").replace(" ", "_"),
+            _zip_part(rows[0].get("site_name"), "Site").replace(" ", "_"),
+        )
+    else:
+        zip_name = "SPASIS_Images.zip"
+
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=zip_name,
+    )
 
 
 @app.route("/progress_records")

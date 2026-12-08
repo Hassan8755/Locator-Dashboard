@@ -20,12 +20,12 @@
 
 <!-- =====================================================
      TOP STATS
-     Division | District | Tehsil | Category | Records
+     Records | Division | District | Tehsil | Category
 ====================================================== -->
 
 <div class="prx-stats" id="prxStats">
 
-     <div class="prx-card" data-summary="records">
+    <div class="prx-card" data-summary="records">
         <p>Total Records</p>
         <h3 id="prxCntRecords">0</h3>
     </div>
@@ -45,12 +45,50 @@
         <h3 id="prxCntTehsil">0</h3>
     </div>
 
-    <!-- CHANGED: Package ki jaga Category -->
     <div class="prx-card" data-summary="category">
         <p>Category</p>
         <h3 id="prxCntCategory">0</h3>
     </div>
 
+</div>
+
+
+<!-- =====================================================
+     6 PLANT TYPES (ek hi line mein, top stats ke neeche)
+====================================================== -->
+
+<div class="prx-plants">
+
+    <div class="prx-plant prx-plant-ro">
+        <span>Reverse Osmosis (RO)</span>
+        <strong id="prxPlantRO">0</strong>
+    </div>
+
+    <div class="prx-plant prx-plant-mf">
+        <span>Media Filtration (MF)</span>
+        <strong id="prxPlantMF">0</strong>
+    </div>
+
+    <div class="prx-plant prx-plant-uf">
+        <span>Ultra Filtration (UF)</span>
+        <strong id="prxPlantUF">0</strong>
+    </div>
+
+    <!-- Source / OHR / Markaz-e-Aab -->
+    <div class="prx-plant prx-plant-source">
+        <span>Source</span>
+        <strong id="prxPlantSource">0</strong>
+    </div>
+
+    <div class="prx-plant prx-plant-ohr">
+        <span>OHR</span>
+        <strong id="prxPlantOHR">0</strong>
+    </div>
+
+    <div class="prx-plant prx-plant-markaz">
+        <span>Markaz-e-Aab</span>
+        <strong id="prxPlantMarkaz">0</strong>
+    </div>
 
 </div>
 
@@ -83,7 +121,6 @@
         </select>
     </div>
 
-    <!-- CHANGED: Package ki jaga Category -->
     <div class="prx-filter-box">
         <div class="prx-filter-title">Category</div>
         <select id="prxCategory">
@@ -95,34 +132,20 @@
 
 
 <!-- =====================================================
-     RO / MF / UF
-====================================================== -->
-
-<div class="prx-plants">
-
-    <div class="prx-plant prx-plant-ro">
-        <span>Reverse Osmosis (RO)</span>
-        <strong id="prxPlantRO">0</strong>
-    </div>
-
-    <div class="prx-plant prx-plant-mf">
-        <span>Media Filtration (MF)</span>
-        <strong id="prxPlantMF">0</strong>
-    </div>
-
-    <div class="prx-plant prx-plant-uf">
-        <span>Ultra Filtration (UF)</span>
-        <strong id="prxPlantUF">0</strong>
-    </div>
-
-</div>
-
-
-<!-- =====================================================
      RESULT TABLE / LIST
 ====================================================== -->
 
 <div class="prx-table-box" id="prxRecordsBox">
+
+    <!-- NEW: SEARCH BAR (list ke upar, left side) -->
+    <div class="prx-toolbar">
+        <input type="search"
+               id="prxSearch"
+               class="prx-search"
+               placeholder="🔍 Search: site code, site name, plant type, lat, lng, status, remarks..."
+               autocomplete="off">
+        <span class="prx-search-info" id="prxSearchInfo"></span>
+    </div>
 
     <div class="prx-viewbar" id="prxViewBar"></div>
 
@@ -164,7 +187,60 @@
     <button type="button" class="prx-btn prx-btn-pdf" id="prxBtnPDF">📄 Download List PDF</button>
     <button type="button" class="prx-btn prx-btn-print" id="prxBtnPrint">🖨️ Print Map</button>
     <button type="button" class="prx-btn prx-btn-excel" id="prxBtnCSV">📊 Export Excel (CSV)</button>
+    <button type="button" class="prx-btn prx-btn-images" id="prxBtnImages">📥 Download Images (ZIP)</button>
     <button type="button" class="prx-btn prx-btn-refresh" id="prxBtnRefresh">🔄 Refresh</button>
+</div>
+
+
+<!-- =====================================================
+     NEW: EDIT RECORD POPUP
+====================================================== -->
+
+<div id="prxEditModal" class="prx-modal" style="display:none">
+    <form id="prxEditForm" class="prx-modal-box" autocomplete="off">
+
+        <h3>✏️ Edit Record</h3>
+
+        <input type="hidden" id="prxEditId">
+
+        <label for="prxEditCategory">Category</label>
+        <select id="prxEditCategory">
+            <option value="Under Execution">Under Execution</option>
+            <option value="Existing">Existing</option>
+        </select>
+
+        <label for="prxEditSiteCode">Site Code</label>
+        <input type="text" id="prxEditSiteCode" required>
+
+        <label for="prxEditSite">Site Name</label>
+        <input type="text" id="prxEditSite" required>
+
+        <label for="prxEditPlant">Plant Type</label>
+        <input type="text" id="prxEditPlant">
+
+        <label for="prxEditStatus">Status</label>
+        <select id="prxEditStatus">
+            <option value="Completed">Completed</option>
+            <option value="In Progress">In Progress</option>
+        </select>
+
+        <label for="prxEditLat">Latitude</label>
+        <input type="text" id="prxEditLat" inputmode="decimal">
+
+        <label for="prxEditLng">Longitude</label>
+        <input type="text" id="prxEditLng" inputmode="decimal">
+
+        <label for="prxEditRemarks">Remarks</label>
+        <textarea id="prxEditRemarks" rows="3"></textarea>
+
+        <p id="prxEditError" class="prx-edit-error"></p>
+
+        <div class="prx-modal-actions">
+            <button type="button" id="prxEditCancel" class="prx-modal-cancel">Cancel</button>
+            <button type="submit" id="prxEditSave" class="prx-modal-save">💾 Save</button>
+        </div>
+
+    </form>
 </div>
 
 

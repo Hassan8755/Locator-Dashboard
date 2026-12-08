@@ -4,6 +4,7 @@ const division = document.getElementById('pDivision');
 const district = document.getElementById('pDistrict');
 const tehsil = document.getElementById('pTehsil');
 const category = document.getElementById('pCategory');
+const siteCode = document.getElementById('pSiteCode');
 const site = document.getElementById('pSite');
 const plant = document.getElementById('pPlantType');
 const pLat = document.getElementById('pLat');
@@ -347,6 +348,7 @@ function updateSpatialQA(acc) {
 }
 
 captureLocationBtn.addEventListener('click', () => {
+  if (!siteCode.value.trim()) { alert('Please enter the Site Code first.'); return; }
   if (!site.value.trim()) { alert('Please enter the sitename first.'); return; }
   if (!navigator.geolocation) { captureStatus.textContent = 'Geolocation is not supported in this browser.'; return; }
 
@@ -531,7 +533,7 @@ async function syncPending() {
 
 function resetProgressForm() {
   // CHANGED: Division/District/Tehsil ab dropdown hain, unhe resetCascade() reset karta hai
-  document.querySelectorAll('#pSite,#pPlantType,#pRemarks').forEach(x => x.value = '');
+  document.querySelectorAll('#pSiteCode,#pSite,#pPlantType,#pRemarks').forEach(x => x.value = '');
   resetCascade();
   category.value = '';
   if (window.progressPhotos) window.progressPhotos.length = 0;
@@ -552,8 +554,8 @@ function resetProgressForm() {
 }
 
 document.querySelector('.save-btn').addEventListener('click', async () => {
-  if (!division.value.trim() || !district.value.trim() || !tehsil.value.trim() || !category.value || !site.value.trim()) {
-    alert('Please select Division, District, Tehsil, Category and enter Site Name.'); return;
+  if (!division.value.trim() || !district.value.trim() || !tehsil.value.trim() || !category.value || !siteCode.value.trim() || !site.value.trim()) {
+    alert('Please select Division, District, Tehsil, Category and enter Site Code and Site Name.'); return;
   }
   if (!pLat.value || !pLng.value) { alert('Capture the current field GPS location first.'); return; }
 
@@ -564,6 +566,7 @@ document.querySelector('.save-btn').addEventListener('click', async () => {
     district: district.value.trim(),
     tehsil: tehsil.value.trim(),
     category: category.value,
+    site_code: siteCode.value.trim(),
     site_name: site.value.trim(),
     plant_type: plant.value.trim(),
     lat: pLat.value,
